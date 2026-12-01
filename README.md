@@ -15,6 +15,8 @@ Feed decoded text chunks, not arbitrary binary chunks. When reading a byte strea
 
 ## Status
 
-Experimental 0.x. The original implementation is small and useful, but its line-ending recognition, split CRLF handling, BOM and retry/id validation need conformance tests and corrections before claiming full SSE compliance.
+Experimental 0.x. The parser accepts CR, LF and CRLF, including a CRLF split across chunks. It strips an initial BOM, ignores IDs containing NUL, and emits valid decimal retry values as strings. Run the regression tests with `node --test eventStreamParser.test.js`.
+
+The original release shared the project as-is while documentation and tests were still in progress.
 
 See the [HTML event-stream specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream). MIT license.

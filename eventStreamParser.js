@@ -4,23 +4,31 @@ import {EventEmitter} from 'node:events'
 // https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream
 
 export class EventStreamParser extends EventEmitter {
-  #leftover; #event = {data: ''}; #lastEventId = ''
+  #leftover = ''
+  #skipLF = false
+  #firstChunk = true
+  #event = {data: ''}
+  #lastEventId = ''
 
   chunk(chunk) {
-    let offset = 0
-    if (this.#leftover) {
-      chunk = this.#leftover + chunk
-      this.#leftover = null
+    if (!chunk.length) return
+    if (this.#firstChunk) {
+      this.#firstChunk = false
+      if (chunk[0] === '\uFEFF') chunk = chunk.slice(1)
     }
-    while (true) {
-      const {endOffset, endlWidth} = findOfEndline(chunk, offset)
-      if (endOffset == -1) {
-        if (offset < chunk.length) {
-          this.#leftover = chunk.slice(offset)
-        }
-        break // end of line NOT reached
+    let offset = this.#skipLF && chunk[0] === '\n' ? 1 : 0
+    this.#skipLF = false
+    const lineEnding = /[\r\n]/g
+    lineEnding.lastIndex = offset
+    for (let match; (match = lineEnding.exec(chunk));) {
+      const line = this.#leftover + chunk.slice(offset, match.index)
+      this.#leftover = ''
+      offset = lineEnding.lastIndex
+      if (match[0] === '\r') {
+        if (chunk[offset] === '\n') offset++
+        this.#skipLF = offset === chunk.length && chunk[offset - 1] === '\r'
+        lineEnding.lastIndex = offset
       }
-      const line = chunk.slice(offset, endOffset)
       if (!line) { // empty lines separate events
         if (this.#event.data) {
           let data = this.#event.data
@@ -48,29 +56,17 @@ export class EventStreamParser extends EventEmitter {
           }
         }
         switch (fieldName) {
-          case 'id': this.#lastEventId = fieldValue; break
+          case 'id':
+            if (!fieldValue.includes('\0')) this.#lastEventId = fieldValue
+            break
           case 'event': this.#event.name = fieldValue; break
           case 'data': this.#event.data += fieldValue+'\n'; break
-          case 'retry': this.emit('retry', fieldValue); break
+          case 'retry':
+            if (/^[0-9]+$/.test(fieldValue)) this.emit('retry', fieldValue)
+            break
         }
       }
-      offset = endOffset + endlWidth
-      if (offset == chunk.length) break
     }
+    this.#leftover += chunk.slice(offset)
   }
-}
-
-/** It's a totally ridiculous protocol which allows for 3 different field endings... It's beyond stupid! */
-function findOfEndline(string, offset) {
-  let endOffset, endlWidth = 1
-  endOffset = string.indexOf('\n', offset)
-  if (endOffset == -1) { // LF not found
-    endOffset = string.indexOf('\r', offset) // using CR?
-  } else { // check if LF is preceded by CR
-    if (string[endOffset-1] == '\r') {
-      endOffset --
-      endlWidth ++
-    }
-  }
-  return {endOffset, endlWidth}
 }
